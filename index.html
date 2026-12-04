@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>GCX Company OS · Connect</title>
+<style>
+  :root { --ink:#1c1c1c; --muted:#6b6b6b; --line:#e3e3e3; --brand:#111; --ok:#0f7b3f; --bad:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:#f6f6f4;
+         min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; max-width:440px; width:100%; padding:32px; }
+  h1 { font-size:20px; margin:0 0 4px; } .sub { color:var(--muted); margin:0 0 24px; font-size:14px; }
+  label { display:block; font-size:14px; font-weight:600; margin:0 0 6px; }
+  input { width:100%; font:inherit; padding:12px; border:1px solid #ccc; border-radius:8px; margin-bottom:14px; }
+  input.code { letter-spacing:8px; font-size:22px; text-align:center; }
+  button { font:inherit; font-weight:600; padding:12px 16px; border-radius:8px; border:1px solid var(--brand); cursor:pointer; width:100%; }
+  .primary { background:var(--brand); color:#fff; } .secondary { background:#fff; color:var(--ink); border-color:#ccc; margin-top:10px; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .msg { font-size:14px; margin:12px 0 0; } .msg.err { color:var(--bad); } .msg.ok { color:var(--ok); }
+  .box { background:#fafafa; border:1px solid var(--line); border-radius:10px; padding:14px; margin:0 0 18px; font-size:14px; }
+  .box b { display:block; font-size:16px; margin-bottom:4px; }
+  ul { margin:8px 0 0 18px; padding:0; } .who { font-size:13px; color:var(--muted); margin-top:18px; text-align:center; }
+  .link { background:none; border:none; color:var(--muted); text-decoration:underline; width:auto; padding:0; font-weight:400; font-size:13px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>GCX Company OS</h1>
+  <p class="sub">Sign in with your GCX work email to connect.</p>
+
+  <section id="step-email" hidden>
+    <label for="email">Work email</label>
+    <input id="email" type="email" autocomplete="email" placeholder="you@gcxworx.com">
+    <button class="primary" id="send">Email me a code</button>
+  </section>
+
+  <section id="step-code" hidden>
+    <p class="sub" id="sent-to"></p>
+    <label for="code">6-digit code</label>
+    <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="••••••">
+    <button class="primary" id="verify">Sign in</button>
+    <button class="secondary" id="back">Use a different email</button>
+  </section>
+
+  <section id="step-consent" hidden>
+    <div class="box">
+      <b id="client-name">An app</b>
+      wants to use the GCX Company OS <strong>as you</strong>. It will be able to:
+      <ul>
+        <li>See the contacts and companies you are allowed to see</li>
+        <li>Add and update contacts, and log notes in your name</li>
+      </ul>
+    </div>
+    <p class="sub">Every change it makes is recorded with your name. You can disconnect it at any time.</p>
+    <button class="primary" id="approve">Allow</button>
+    <button class="secondary" id="deny">Don't allow</button>
+    <p class="who">Signed in as <span id="who"></span> · <button class="link" id="signout">not you?</button></p>
+  </section>
+
+  <section id="step-done" hidden><p class="msg ok" id="done-msg">Done. You can close this tab.</p></section>
+
+  <p class="msg" id="msg"></p>
+</main>
+
+<script type="module">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const supabase = createClient('https://yxspmpuczchstweylwwk.supabase.co', 'sb_publishable_tqXK-pkaF1WmCQCbcJdeIQ_3Jj7p8ZS');
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const authId = params.get('authorization_id');
+let email = '';
+
+function show(step) { for (const s of ['email', 'code', 'consent', 'done']) $('step-' + s).hidden = s !== step; }
+function say(text, kind = 'err') { $('msg').textContent = text || ''; $('msg').className = 'msg ' + kind; }
+function busy(btn, on) { btn.disabled = on; }
+
+async function start() {
+  say('');
+  if (!authId) {
+    show('done');
+    $('done-msg').textContent = 'This page opens when you connect Claude to the GCX Company OS. Start from Claude: Settings → Connectors.';
+    $('done-msg').className = 'msg';
+    return;
+  }
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) { show('email'); $('email').focus(); return; }
+  await loadConsent(session);
+}
+
+async function loadConsent(session) {
+  const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authId);
+  if (error) { show('done'); say('This connection request has expired or is not valid. Go back to Claude and try connecting again. (' + error.message + ')'); return; }
+  if (data && !('authorization_id' in data) && data.redirect_url) { location.href = data.redirect_url; return; }
+  $('client-name').textContent = data?.client?.name || data?.client?.client_name || 'Claude';
+  $('who').textContent = session.user.email;
+  show('consent');
+}
+
+$('send').onclick = async () => {
+  email = $('email').value.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { say('Enter your full work email.'); return; }
+  busy($('send'), true); say('');
+  const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+  busy($('send'), false);
+  if (error) {
+    say(/not allowed|403|team member/i.test(error.message)
+      ? 'That email is not on the GCX team list. Ask Greg to add you.'
+      : 'Could not send the code: ' + error.message);
+    return;
+  }
+  $('sent-to').textContent = 'We emailed a code to ' + email + '. It can take a minute. Check junk mail too.';
+  show('code'); $('code').focus();
+};
+$('email').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('send').click(); });
+
+$('verify').onclick = async () => {
+  const token = $('code').value.replace(/\D/g, '');
+  if (token.length < 6) { say('Enter the code from the email.'); return; }
+  busy($('verify'), true); say('');
+  const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' });
+  busy($('verify'), false);
+  if (error) { say('That code did not work. Check it, or go back and send a new one.'); return; }
+  await loadConsent(data.session);
+};
+$('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('verify').click(); });
+$('back').onclick = () => { say(''); show('email'); };
+
+async function decide(approve) {
+  busy($('approve'), true); busy($('deny'), true); say('');
+  const { data, error } = approve
+    ? await supabase.auth.oauth.approveAuthorization(authId)
+    : await supabase.auth.oauth.denyAuthorization(authId);
+  if (error) { busy($('approve'), false); busy($('deny'), false); say('Something went wrong: ' + error.message); return; }
+  show('done');
+  $('done-msg').textContent = approve ? 'Connected. Taking you back to Claude…' : 'Not connected. Taking you back…';
+  if (data?.redirect_url) location.href = data.redirect_url;
+}
+$('approve').onclick = () => decide(true);
+$('deny').onclick = () => decide(false);
+$('signout').onclick = async () => { await supabase.auth.signOut(); show('email'); };
+
+start();
+</script>
+</body>
+</html>
